@@ -1,11 +1,15 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import asyncio
+import atexit
+import logging
 import os
 import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from posthog import Posthog
+from posthog.integrations.asgi import PosthogASGIMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from ultron import Ultron
@@ -17,6 +21,11 @@ from ultron.api.routers import memory as memory_router
 from ultron.api.routers import skills as skills_router
 from ultron.api.routers import system as system_router
 from ultron.core.logging import setup_logging, set_trace_id, log_event
+from ultron.core.posthog_logs import (
+    posthog_log,
+    setup_posthog_logs,
+    shutdown_posthog_logs,
+)
 from ultron.services.auth import AuthService
 from ultron.services.harness.soul_presets import SoulPresetService
 from ultron.services.harness.showcase import ShowcaseService
@@ -24,6 +33,8 @@ from ultron.services.skill.skill_cluster import KnowledgeClusterService
 from ultron.services.skill.skill_evolution import SkillEvolutionEngine
 from ultron.services.background import run_decay_loop
 from ultron.services.training.sft_trainer import SFTTrainerService
+
+logger = logging.getLogger(__name__)
 
 embedding_queue = None
 _decay_task = None
@@ -85,6 +96,12 @@ async def lifespan(app):
     _decay_task.cancel()
     if embedding_queue:
         await embedding_queue.shutdown()
+    # Flush queued PostHog events without failing shutdown on network errors.
+    if server_state.posthog_client is not None:
+        try:
+            server_state.posthog_client.flush()
+        except Exception:
+            pass
 
 
 app = FastAPI(
@@ -137,6 +154,28 @@ class RequestTracingMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(RequestTracingMiddleware)
+
+# Build the PostHog client with the app (middleware cannot be added after startup).
+# Only constructed when a token is configured; otherwise analytics is a no-op.
+_posthog_token = server_state.ultron.config.posthog_project_token
+if _posthog_token:
+    server_state.posthog_client = Posthog(
+        _posthog_token,
+        host=server_state.ultron.config.posthog_host,
+        enable_exception_autocapture=True,
+    )
+    atexit.register(server_state.posthog_client.shutdown)
+    app.add_middleware(PosthogASGIMiddleware, client=server_state.posthog_client)
+    # Export only the purpose-written posthog_log() lines to PostHog Logs.
+    if setup_posthog_logs(_posthog_token, server_state.ultron.config.posthog_host):
+        atexit.register(shutdown_posthog_logs)
+        posthog_log("ultron server initialized")
+elif os.environ.get("ULTRON_ENV", "").strip().lower() not in ("production", "prod"):
+    logger.warning(
+        "POSTHOG_PROJECT_TOKEN variable required by PostHog is missing or un-configured, "
+        "this causes events to be silently missed. This error stops appearing once "
+        "POSTHOG_PROJECT_TOKEN is configured"
+    )
 
 dashboard_router.mount_dashboard_assets(app)
 

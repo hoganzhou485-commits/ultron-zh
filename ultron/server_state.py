@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
+    from posthog import Posthog
     from ultron import Ultron
     from ultron.services.auth import AuthService
     from ultron.services.harness.showcase import ShowcaseService
@@ -22,3 +23,4 @@ cluster_service: Optional[KnowledgeClusterService] = None
 evolution_engine: Optional[SkillEvolutionEngine] = None
 trajectory_service: Optional["TrajectoryService"] = None
 sft_trainer: Optional["SFTTrainerService"] = None
+posthog_client: Optional["Posthog"] = None

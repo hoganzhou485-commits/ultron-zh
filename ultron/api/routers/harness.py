@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 
 from ultron import server_state
-from ultron.api.deps import get_current_user
+from ultron.api.deps import capture_event, get_current_user
 from ultron.api.schemas import (
     CreateShareRequest,
     DeleteAgentRequest,
@@ -202,6 +202,7 @@ async def delete_agent(
     ok = u.remove_agent(user_id=user["username"], agent_id=request.agent_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Agent not found")
+    capture_event("harness_agent_deleted")
     return {"success": True}
 
 
@@ -218,6 +219,10 @@ async def harness_sync_up(
         product=request.product,
         resources=request.resources,
     )
+    capture_event(
+        "harness_synced_up",
+        {"product": request.product, "file_count": len(request.resources)},
+    )
     return {"success": True, "data": data}
 
 
@@ -233,6 +238,7 @@ async def harness_sync_down(
         raise HTTPException(
             status_code=404, detail="No profile found for this user/agent"
         )
+    capture_event("harness_synced_down")
     return {"success": True, "data": data}
 
 
@@ -274,6 +280,7 @@ async def create_harness_share(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    capture_event("harness_share_created", {"visibility": request.visibility})
     return {"success": True, "data": data}
 
 
@@ -296,6 +303,7 @@ async def delete_harness_share(
     ok = u.delete_harness_share(token=request.token)
     if not ok:
         raise HTTPException(status_code=404, detail="Share token not found")
+    capture_event("harness_share_deleted")
     return {"success": True}
 
 
@@ -310,6 +318,10 @@ async def export_harness_bundle(
     share = u.db.get_share(token)
     if not share:
         raise HTTPException(status_code=404, detail="Share token not found")
+    capture_event(
+        "harness_bundle_exported",
+        {"access_method": "token", "product_override": product or None},
+    )
     return _build_export_script(share, product)
 
 
@@ -324,6 +336,10 @@ async def export_by_short_code(
     share = u.db.get_share_by_code(code)
     if not share:
         raise HTTPException(status_code=404, detail="Short code not found")
+    capture_event(
+        "harness_bundle_exported",
+        {"access_method": "short_code", "product_override": product or None},
+    )
     return _build_export_script(share, product)
 
 

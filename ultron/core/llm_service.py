@@ -4,6 +4,7 @@ import logging
 import os
 import sys
 import time
+import uuid
 from typing import Any, Callable, Optional
 
 try:
@@ -11,6 +12,12 @@ try:
     HAS_OPENAI = True
 except ImportError:
     HAS_OPENAI = False
+
+try:
+    # PostHog's drop-in OpenAI wrapper: captures $ai_generation events.
+    from posthog.ai.openai import OpenAI as PostHogOpenAI
+except ImportError:
+    PostHogOpenAI = None
 
 from ..utils.token_budget import get_token_counter
 
@@ -73,6 +80,10 @@ class LLMService:
         self._count_tokens = count_tokens or get_token_counter(tiktoken_encoding)
         self._client = None
         self._client_api_key = ""
+        self._client_is_posthog = False
+        # One AI Observability session per service instance (i.e. per process run);
+        # the app has no conversation concept for these background LLM calls.
+        self._ai_session_id = str(uuid.uuid4())
 
     @staticmethod
     def user_messages(prompt: str) -> list:
@@ -127,13 +138,39 @@ class LLMService:
                 "DASHSCOPE_API_KEY" if self.provider == "dashscope" else "OPENAI_API_KEY",
             )
             return None
-        if self._client is None or self._client_api_key != key:
-            self._client = OpenAI(
+        from .. import server_state
+
+        posthog_client = server_state.posthog_client if PostHogOpenAI else None
+        if (
+            self._client is None
+            or self._client_api_key != key
+            or self._client_is_posthog != bool(posthog_client)
+        ):
+            client_kwargs = dict(
                 api_key=key,
                 base_url=self.base_url,
                 timeout=self.request_timeout_seconds,
             )
+            if posthog_client:
+                self._client = PostHogOpenAI(
+                    posthog_client=posthog_client, **client_kwargs
+                )
+            else:
+                self._client = OpenAI(**client_kwargs)
+            self._client_is_posthog = bool(posthog_client)
             self._client_api_key = key
+
+        # Extra per-call args only the PostHog wrapper understands. One trace per
+        # call() (shared by its retries); distinct id comes from the request context.
+        ph_kwargs = {}
+        if self._client_is_posthog:
+            ph_kwargs = {
+                "posthog_trace_id": str(uuid.uuid4()),
+                "posthog_properties": {
+                    "$ai_session_id": self._ai_session_id,
+                    "$ai_provider": self.provider,
+                },
+            }
 
         attempts = self.max_retries + 1
         last_reason = ""
@@ -143,6 +180,7 @@ class LLMService:
                 response = self._client.chat.completions.create(
                     model=self.model,
                     messages=messages,
+                    **ph_kwargs,
                 )
                 text = self._message_text_from_response(response)
                 if text is not None:

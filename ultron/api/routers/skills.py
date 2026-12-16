@@ -2,6 +2,7 @@
 from fastapi import APIRouter
 
 from ultron import server_state
+from ultron.api.deps import capture_event
 from ultron.api.schemas import (
     InstallSkillRequest,
     SearchSkillsRequest,
@@ -20,6 +21,7 @@ async def search_skills(request: SearchSkillsRequest):
         query=request.query,
         limit=request.limit,
     )
+    capture_event("skills_searched", {"result_count": len(results)})
     return {
         "success": True,
         "count": len(results),
@@ -55,6 +57,13 @@ async def upload_skills(request: UploadSkillsRequest):
     result = u.upload_skills(
         paths=request.paths,
     )
+    capture_event(
+        "skills_uploaded",
+        {
+            "path_count": len(request.paths),
+            "successful_count": result.get("successful", 0),
+        },
+    )
     return {"success": result.get("successful", 0) > 0, "data": result}
 
 
@@ -66,5 +75,12 @@ async def install_skill(request: InstallSkillRequest):
     result = u.install_skill_to(
         full_name=request.full_name,
         target_dir=request.target_dir,
+    )
+    capture_event(
+        "skill_installed",
+        {
+            "full_name": request.full_name,
+            "success": bool(isinstance(result, dict) and result.get("success", False)),
+        },
     )
     return result
