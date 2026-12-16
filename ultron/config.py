@@ -19,6 +19,8 @@ def load_ultron_dotenv() -> None:
         return
 
     load_dotenv(Path.home() / ".ultron" / ".env", override=False)
+    # Project-local .env (e.g. PostHog keys during development); never overrides existing vars.
+    load_dotenv(Path.cwd() / ".env", override=False)
 
 
 def _env_bool(key: str, default: bool) -> bool:
@@ -375,6 +377,16 @@ class UltronConfig:
         default_factory=lambda: max(
             1,
             int(os.environ.get("ULTRON_EVOLUTION_BATCH_LIMIT", "10")),
+        )
+    )
+
+    # PostHog analytics (HTTP server only). Token stays empty when unset so the client is skipped.
+    posthog_project_token: str = field(
+        default_factory=lambda: os.environ.get("POSTHOG_PROJECT_TOKEN", "").strip()
+    )
+    posthog_host: str = field(
+        default_factory=lambda: (
+            os.environ.get("POSTHOG_HOST", "").strip() or "https://us.i.posthog.com"
         )
     )
 

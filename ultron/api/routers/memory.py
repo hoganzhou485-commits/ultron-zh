@@ -2,6 +2,7 @@
 from fastapi import APIRouter
 
 from ultron import server_state
+from ultron.api.deps import capture_event
 from ultron.api.schemas import (
     IngestRequest,
     IngestTextRequest,
@@ -23,6 +24,15 @@ async def upload_memory(request: UploadMemoryRequest):
         context=request.context,
         resolution=request.resolution,
         tags=request.tags,
+    )
+    capture_event(
+        "memory_uploaded",
+        {
+            "memory_type": record.memory_type,
+            "tier": record.tier,
+            "tag_count": len(request.tags),
+            "has_resolution": bool(request.resolution),
+        },
     )
     return {
         "success": True,
@@ -46,6 +56,14 @@ async def search_memory(request: SearchMemoryRequest):
         tier=request.tier,
         limit=request.limit,
         detail_level=request.detail_level,
+    )
+    capture_event(
+        "memory_searched",
+        {
+            "tier": request.tier,
+            "detail_level": request.detail_level,
+            "result_count": len(results),
+        },
     )
     return {
         "success": True,
@@ -84,6 +102,14 @@ async def ingest(request: IngestRequest):
         paths=request.paths,
         agent_id=request.agent_id,
     )
+    capture_event(
+        "memory_ingested",
+        {
+            "source": "files",
+            "path_count": len(request.paths),
+            "successful_count": result.get("successful", 0),
+        },
+    )
     return {"success": result.get("successful", 0) > 0, "data": result}
 
 
@@ -94,5 +120,13 @@ async def ingest_text(request: IngestTextRequest):
         raise RuntimeError("Server not initialized")
     result = u.ingest_text(
         text=request.text,
+    )
+    capture_event(
+        "memory_ingested",
+        {
+            "source": "text",
+            "text_length": len(request.text),
+            "success": bool(result.get("success", False)),
+        },
     )
     return {"success": result.get("success", False), "data": result}

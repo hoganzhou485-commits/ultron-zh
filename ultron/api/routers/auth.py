@@ -2,7 +2,8 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from ultron import server_state
-from ultron.api.deps import get_current_user
+from ultron.core.posthog_logs import posthog_log
+from ultron.api.deps import capture_event, get_current_user, identify_request_user
 from ultron.api.schemas import LoginRequest, RegisterUserRequest
 
 router = APIRouter(tags=["auth"])
@@ -22,6 +23,9 @@ async def auth_register(request: RegisterUserRequest):
         )
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    identify_request_user(user, set_person_properties=True)
+    capture_event("user_registered")
+    posthog_log("user registered", posthogDistinctId=str(user["id"]))
     token = auth.create_token(user["username"])
     return {
         "success": True,
@@ -42,7 +46,11 @@ async def auth_login(request: LoginRequest):
     if not user or not auth.verify_password(
         request.password, user["password_hash"]
     ):
+        posthog_log("login rejected: invalid credentials", level="warning")
         raise HTTPException(status_code=401, detail="Invalid username or password")
+    identify_request_user(user, set_person_properties=True)
+    capture_event("user_logged_in")
+    posthog_log("user logged in", posthogDistinctId=str(user["id"]))
     token = auth.create_token(user["username"])
     return {
         "success": True,
